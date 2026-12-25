@@ -6,7 +6,7 @@
 <label>GitHub-brukernavn<input id="owner" autocomplete="off"></label>
 <label>Tilgangsnøkkel<input type="password" id="pat" autocomplete="off"></label>
 <p><label><input type="checkbox" id="remember"> Husk nøkkelen på denne enheten</label><br><small>Andre sider på samme domene kan lese en lagret nøkkel. Uten avkrysning må du koble til på nytt når appen åpnes.</small></p>
-<button id="start" class="primary">Koble til og sikkerhetskopier</button>
+<button id="checkAccess">Test tilgang uten å lagre</button><button id="start" class="primary">Koble til og sikkerhetskopier</button>
 <button id="restore">Hent fra GitHub</button>
 <button id="stop">Koble fra og glem nøkkel</button>
 </details></section><style>#setup input:not([type=checkbox]){display:block;width:100%;margin:6px 0 12px}#setup button{margin:5px 0}#syncInfo{color:#83caff}</style></main><script>
@@ -31,14 +31,30 @@ async function sync(mode){
  busy=true;note('Kontrollerer privat prosjekt …');
  const repo=c.user+'/min-okonomi-backup', path='/contents/budsjett.json';
  async function api(url,body){
- const r=await fetch('https://api.github.com/repos/'+repo+url,{redirect:'error',cache:'no-store',headers:{Authorization:'Bearer '+c.token,'Content-Type':'application/json'},method:body?'PUT':'GET',body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
- if(url&&r.status===404&&!body)return null;
- if(!r.ok)throw Error('GitHub '+r.status+' – sjekk privat prosjekt, tilgang og nøkkel.');
+ const r=await fetch(url==='@'?'https://api.github.com/user':'https://api.github.com/repos/'+repo+url,{redirect:'error',cache:'no-store',headers:{Authorization:'Bearer '+c.token,'Content-Type':'application/json'},method:body?'PUT':'GET',body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
+ if(url===path&&r.status===404&&!body)return null;
+ const step=url==='@'?'konto':!url?'prosjekt':body?'skriving':'lesing';
+ if(!r.ok){
+ let tip='Prøv igjen senere.';
+ if(r.status===401)tip='Nøkkelen er avvist. Sjekk om den er utløpt eller erstattet.';
+ else if(!url&&r.status===404)tip='Finner ikke '+repo+' med denne nøkkelen. Sjekk prosjektnavnet og Repository access på akkurat denne nøkkelen.';
+ else if(r.status===403||r.status===404)tip='Sjekk Contents → Read and write for '+repo+' og at prosjektet har en første commit (README).';
+ else if(r.status===409||r.status===422)tip='Sjekk at prosjektet er initialisert med README og at kopien ikke er endret på en annen enhet.';
+ throw Error('GitHub '+r.status+' ('+step+'). '+tip)
+ }
  return r.json()
  }
  try{
+ if(!auto){
+ const account=await api('@');
+ if(account.login.toLowerCase()!==c.user.toLowerCase())throw Error('Nøkkelen tilhører en annen konto enn brukernavnet i appen.');
+ }
  const meta=await api('');
  if(meta.private!==true||meta.full_name.toLowerCase()!==repo.toLowerCase())throw Error('Stoppet. Prosjektet må være privat.');
+ if(mode==='test'){
+ await api('/contents/');
+ return note('Konto, privat prosjekt og lesetilgang bekreftet. Trykk Koble til og sikkerhetskopier for å teste skriving.')
+ }
  const file=await api(path);
  let snapshot=JSON.stringify(state);
  const remote=file?JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(file.content),v=>v.charCodeAt(0)))):null;
@@ -60,9 +76,10 @@ async function sync(mode){
  note('GitHub-kopi bekreftet '+new Date().toLocaleString('nb-NO'));
  if(snapshot!==JSON.stringify(state)){busy=false;queueCopy()}
  }catch(e){note('Ikke sikkerhetskopiert. '+(e.name==='Error'?e.message:'Sjekk nett og prøv igjen.'))}
- finally{busy=false}
+ finally{busy=false;if(!auto)$('syncInfo').scrollIntoView({block:'center'})}
 }
-$('start').onclick=()=>sync('start');
+$('checkAccess').onclick=()=>sync('test');
+ $('start').onclick=()=>sync('start');
 $('restore').onclick=()=>sync('restore');
 $('stop').onclick=()=>{if(busy)return note('Vent til lagring er ferdig og prøv igjen.');clearTimeout(timer);cfg=null;localStorage.removeItem(cfgKey);$('pat').value='';note('Frakoblet')};
 addEventListener('online',queueCopy);addEventListener('pageshow',queueCopy);
